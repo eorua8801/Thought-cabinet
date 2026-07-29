@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { ConnectionStatus, LlmProvider, normalizeAnalysis, normalizeCommentary } from '../llm';
+import { ConnectionStatus, LlmProvider } from '../provider';
+import { normalizeAnalysis, normalizeCommentary } from '../normalize';
 import { commentarySystemPrompt, commentaryUserPrompt, diarySystemPrompt } from '../prompts';
 import { DiaryAnalysis, EMPTY_ANALYSIS, Reflection, SILENCE } from '../types';
 import { SKILL_NAMES, Skill } from '../skills';

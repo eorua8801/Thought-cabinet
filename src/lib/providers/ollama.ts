@@ -1,4 +1,5 @@
-import { ConnectionStatus, LlmProvider, normalizeAnalysis, normalizeCommentary, parseJsonLoosely } from '../llm';
+import { ConnectionStatus, LlmProvider } from '../provider';
+import { normalizeAnalysis, normalizeCommentary, parseJsonLoosely } from '../normalize';
 import { DIARY_SCHEMA, REFLECTION_SCHEMA, commentarySystemPrompt, commentaryUserPrompt, diarySystemPrompt } from '../prompts';
 import { DiaryAnalysis, EMPTY_ANALYSIS, Reflection, SILENCE } from '../types';
 import { Skill } from '../skills';
@@ -16,7 +17,9 @@ interface ChatResponse {
   error?: string;
 }
 
-const REQUEST_TIMEOUT_MS = 120_000;
+// Generous because CPU-only inference is slow: a 7B answers in about 100s on
+// four cores and a 12B in about 250s, against seconds on a GPU.
+const REQUEST_TIMEOUT_MS = 300_000;
 
 function describeFailure(url: string, error: unknown): string {
   // A browser reports an unreachable host and a blocked cross-origin request

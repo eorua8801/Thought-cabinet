@@ -33,8 +33,9 @@ import {
   Upload
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { SKILLS, SKILL_GROUPS, SkillGroup, SkillId } from './lib/skills';
-import { analyzeDiaryEntry, generateTaskCommentary } from './lib/gemini';
+import { SKILLS, SKILL_GROUPS, SkillGroup, SkillId, findSkill, selectCandidateSkills } from './lib/skills';
+import { Reflection } from './lib/types';
+import { DEFAULT_LLM_SETTINGS, LlmSettings, ConnectionStatus, createProvider } from './lib/llm';
 import {
   AppCharacter,
   AppTask,
@@ -90,6 +91,9 @@ const PLACEHOLDER_ATTRIBUTES: Record<SkillGroup, number> = {
   motorics: 5,
 };
 
+/** How many recently heard voices to hold back from the next shortlist. */
+const VOICE_MEMORY = 12;
+
 type Tab = 'dialogue' | 'journal' | 'tasks' | 'characters';
 
 export default function App() {
@@ -108,7 +112,11 @@ export default function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
-  const [storageError, setStorageError] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [llm, setLlm] = useState<LlmSettings>(DEFAULT_LLM_SETTINGS);
+  const [recentSkills, setRecentSkills] = useState<string[]>([]);
+  const [connection, setConnection] = useState<ConnectionStatus | null>(null);
+  const [isCheckingConnection, setIsCheckingConnection] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -121,8 +129,10 @@ export default function App() {
         setHealth(snapshot.meta.health);
         setMorale(snapshot.meta.morale);
         setThemeColor(snapshot.meta.themeColor);
+        setLlm(snapshot.meta.llm);
+        setRecentSkills(snapshot.meta.recentSkills);
       })
-      .catch(() => setStorageError('기록을 불러오지 못했습니다. 이번 세션의 내용은 저장되지 않습니다.'))
+      .catch(() => setErrorMessage('기록을 불러오지 못했습니다. 이번 세션의 내용은 저장되지 않습니다.'))
       .finally(() => setIsLoaded(true));
   }, []);
 
@@ -135,14 +145,28 @@ export default function App() {
   }, [characters, isLoaded]);
 
   useEffect(() => {
-    if (isLoaded) saveMeta({ health, morale, themeColor });
-  }, [health, morale, themeColor, isLoaded]);
+    if (isLoaded) saveMeta({ health, morale, themeColor, llm, recentSkills });
+  }, [health, morale, themeColor, llm, recentSkills, isLoaded]);
 
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [entries, activeTab]);
+
+  // Voices heard lately are held back when shortlisting for the next entry,
+  // so the same two or three do not answer everything.
+  const rememberVoices = (reflections: Reflection[]) => {
+    const ids = reflections.map(r => findSkill(r.skill)?.id).filter((id): id is string => Boolean(id));
+    if (ids.length === 0) return;
+    setRecentSkills(prev => [...ids, ...prev.filter(id => !ids.includes(id))].slice(0, VOICE_MEMORY));
+  };
+
+  const handleCheckConnection = async () => {
+    setIsCheckingConnection(true);
+    setConnection(await createProvider(llm).checkConnection());
+    setIsCheckingConnection(false);
+  };
 
   const handleExport = async () => {
     const blob = await exportBackup();
@@ -164,12 +188,14 @@ export default function App() {
       setHealth(snapshot.meta.health);
       setMorale(snapshot.meta.morale);
       setThemeColor(snapshot.meta.themeColor);
+      setLlm(snapshot.meta.llm);
+      setRecentSkills(snapshot.meta.recentSkills);
       setSelectedTaskIndex(null);
       setIsSettingsOpen(false);
       setNotification({ label: 'Archive Restored', text: '기록을 복원했습니다' });
       setTimeout(() => setNotification(null), 3000);
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : '가져오기에 실패했습니다.');
+      setErrorMessage(error instanceof Error ? error.message : '가져오기에 실패했습니다.');
     }
   };
 
@@ -181,7 +207,9 @@ export default function App() {
     const log = { timestamp: Date.now(), message, type: status === 'deferred' ? 'update' as const : status };
     setTasks(prev => prev.map((t, i) => i === index ? { ...t, status, logs: [...t.logs, log] } : t));
 
-    const commentary = await generateTaskCommentary(task.title, status);
+    const candidates = selectCandidateSkills(`${task.title} ${task.description}`, { recent: recentSkills });
+    const commentary = await createProvider(llm).taskCommentary(task.title, status, candidates);
+    rememberVoices([commentary]);
 
     const commentaryEntry: DiaryEntry = {
       id: newId(),
@@ -211,11 +239,17 @@ export default function App() {
     setInput('');
     setIsGenerating(true);
 
-    const analysis = await analyzeDiaryEntry(input);
+    const candidates = selectCandidateSkills(input, { recent: recentSkills });
+    const analysis = await createProvider(llm).analyzeDiary(input, candidates);
 
     const analyzedEntry = { ...newEntry, reflections: analysis.reflections };
     setEntries(prev => prev.map(entry => entry.id === newEntry.id ? analyzedEntry : entry));
     saveEntry(analyzedEntry);
+    rememberVoices(analysis.reflections);
+
+    if (analysis.reflections.length === 0) {
+      setErrorMessage('아무 목소리도 응답하지 않았습니다. 설정에서 모델 연결을 확인하세요.');
+    }
 
     // Update tasks and characters (avoid duplicates)
     if (analysis.tasks.length > 0) {
@@ -881,7 +915,7 @@ export default function App() {
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.9, opacity: 0 }}
-              className="relative w-full max-w-md bg-disco-surface border border-disco-border p-8 space-y-8 shadow-2xl"
+              className="relative w-full max-w-md max-h-[85vh] overflow-y-auto custom-scrollbar bg-disco-surface border border-disco-border p-8 space-y-8 shadow-2xl"
             >
               <div className="flex justify-between items-start">
                 <div className="disco-header-block">Archive</div>
@@ -890,7 +924,77 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-4">
+                <h3 className="text-[10px] font-mono uppercase tracking-[0.3em] text-disco-accent">목소리를 만드는 모델</h3>
+
+                <div className="flex gap-2">
+                  {([
+                    { id: 'ollama' as const, label: '로컬 (Ollama)' },
+                    { id: 'gemini' as const, label: 'Gemini' },
+                  ]).map(option => (
+                    <button
+                      key={option.id}
+                      onClick={() => { setLlm({ ...llm, provider: option.id }); setConnection(null); }}
+                      className={`flex-1 px-3 py-2 text-[10px] font-mono uppercase tracking-widest border transition-colors ${
+                        llm.provider === option.id
+                          ? 'bg-disco-accent text-black border-disco-accent'
+                          : 'border-disco-border text-disco-text hover:border-disco-accent'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+
+                {llm.provider === 'ollama' ? (
+                  <div className="space-y-3">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-mono text-disco-text/40 uppercase tracking-widest">서버 주소</label>
+                      <input
+                        type="text"
+                        value={llm.ollamaUrl}
+                        onChange={e => { setLlm({ ...llm, ollamaUrl: e.target.value }); setConnection(null); }}
+                        placeholder="http://192.168.0.10:11434"
+                        className="w-full bg-black/40 border border-disco-border/50 p-2 font-mono text-sm text-white focus:outline-none focus:border-disco-accent"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-mono text-disco-text/40 uppercase tracking-widest">모델</label>
+                      <input
+                        type="text"
+                        value={llm.ollamaModel}
+                        onChange={e => { setLlm({ ...llm, ollamaModel: e.target.value }); setConnection(null); }}
+                        placeholder="qwen2.5:7b"
+                        className="w-full bg-black/40 border border-disco-border/50 p-2 font-mono text-sm text-white focus:outline-none focus:border-disco-accent"
+                      />
+                    </div>
+                    <button
+                      onClick={handleCheckConnection}
+                      disabled={isCheckingConnection}
+                      className="w-full px-4 py-2 text-[10px] font-mono uppercase tracking-widest border border-disco-border text-disco-text hover:border-disco-accent hover:text-disco-accent transition-colors disabled:opacity-40"
+                    >
+                      {isCheckingConnection ? '확인 중...' : '연결 테스트'}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] font-serif text-disco-text/50 leading-relaxed">
+                    Gemini는 일기 내용을 구글 서버로 전송합니다. 키는 .env 의 GEMINI_API_KEY 에서 읽습니다.
+                  </p>
+                )}
+
+                {connection && (
+                  <div className={`text-[11px] font-serif leading-relaxed p-3 border ${connection.ok ? 'border-green-500/40 text-green-400' : 'border-red-500/40 text-red-400'}`}>
+                    {connection.message}
+                    {connection.models && connection.models.length > 0 && (
+                      <p className="mt-2 text-disco-text/40 font-mono text-[10px] break-all">
+                        설치된 모델: {connection.models.join(', ')}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2 border-t border-disco-border/30 pt-6">
                 <p className="font-serif text-lg text-white/80 leading-relaxed">
                   수첩은 이 기기 안에만 남습니다. 세상은 당신의 기록에 관심이 없습니다.
                 </p>
@@ -930,7 +1034,7 @@ export default function App() {
 
       {/* Storage Error Banner */}
       <AnimatePresence>
-        {storageError && (
+        {errorMessage && (
           <motion.div
             initial={{ y: -40, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
@@ -939,8 +1043,8 @@ export default function App() {
           >
             <div className="bg-black/95 border border-red-500/60 px-6 py-4 flex items-center gap-4">
               <AlertCircle size={18} className="text-red-500 shrink-0" />
-              <p className="flex-1 text-[12px] font-serif text-white/80">{storageError}</p>
-              <button onClick={() => setStorageError(null)} className="text-disco-text/40 hover:text-white">
+              <p className="flex-1 text-[12px] font-serif text-white/80">{errorMessage}</p>
+              <button onClick={() => setErrorMessage(null)} className="text-disco-text/40 hover:text-white">
                 <X size={16} />
               </button>
             </div>

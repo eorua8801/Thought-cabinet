@@ -97,6 +97,68 @@ export function findSkill(name: string | undefined | null): Skill | undefined {
   return SKILLS.find(s => needle.includes(s.name.toLowerCase()) || needle.includes(s.englishName.toLowerCase()));
 }
 
+/** Words from a voice's trigger that are worth looking for in a diary entry. */
+function triggerKeywords(skill: Skill): string[] {
+  return skill.trigger
+    .split(',')
+    .flatMap(part => part.trim().replace(/\s*시$/, '').split(/\s+/))
+    .filter(Boolean);
+}
+
+/**
+ * Whether an entry mentions a trigger word.
+ *
+ * Single-character keywords cannot be matched as plain substrings: '술' would
+ * fire on 예술, 기술 and 수술. Korean attaches particles as suffixes, so
+ * requiring the character to start a word keeps 술을 and 술집 while rejecting
+ * the words that merely contain it.
+ */
+function mentions(entry: string, keyword: string): boolean {
+  if (keyword.length >= 2) return entry.includes(keyword);
+  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[\\s"'(\\[])${escaped}`, 'u').test(entry);
+}
+
+export interface CandidateOptions {
+  /** How many voices per attribute group. Four groups, so 2 gives 8 in total. */
+  perGroup?: number;
+  /** Recently used skill ids, most recent first. */
+  recent?: readonly string[];
+  random?: () => number;
+}
+
+/**
+ * Pick a shortlist of voices to offer the model for a given entry.
+ *
+ * Handing a small model all 24 voices makes it fall back on the same two or
+ * three regardless of what was written. Choosing here instead moves that
+ * decision out of the model: voices whose triggers the entry actually mentions
+ * are favoured, recently heard ones are held back so the cast rotates, and
+ * every group is represented so one attribute cannot monopolise the page.
+ */
+export function selectCandidateSkills(entry: string, options: CandidateOptions = {}): Skill[] {
+  const { perGroup = 2, recent = [], random = Math.random } = options;
+
+  const score = (skill: Skill): number => {
+    const matched = triggerKeywords(skill).filter(word => mentions(entry, word)).length;
+
+    // Recency only breaks ties between voices the entry gives no reason to
+    // prefer; a voice the entry directly evokes still wins.
+    const recencyIndex = recent.indexOf(skill.id);
+    const staleness = recencyIndex === -1 ? 0 : (recent.length - recencyIndex) / recent.length;
+
+    return matched * 10 - staleness * 5 + random();
+  };
+
+  return SKILL_GROUPS.flatMap(group =>
+    skillsOfGroup(group.id)
+      .map(skill => ({ skill, value: score(skill) }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, perGroup)
+      .map(entry => entry.skill)
+  ).sort((a, b) => SKILLS.findIndex(s => s.id === a.id) - SKILLS.findIndex(s => s.id === b.id));
+}
+
 /**
  * Renders the voice roster for a prompt. Passing a subset narrows the choice,
  * which is how smaller models are kept from defaulting to the same two or

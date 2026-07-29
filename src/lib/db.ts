@@ -1,4 +1,5 @@
-import { Reflection, Task, Character } from './gemini';
+import { Reflection, Task, Character } from './types';
+import { DEFAULT_LLM_SETTINGS, LlmSettings } from './llm';
 
 export interface DiaryEntry {
   id: string;
@@ -27,6 +28,9 @@ export interface Meta {
   health: number;
   morale: number;
   themeColor: string;
+  llm: LlmSettings;
+  /** Skill ids most recently heard from, newest first — used to rotate voices. */
+  recentSkills: string[];
 }
 
 export interface Snapshot {
@@ -36,7 +40,13 @@ export interface Snapshot {
   meta: Meta;
 }
 
-export const DEFAULT_META: Meta = { health: 2, morale: 1, themeColor: 'disco-accent' };
+export const DEFAULT_META: Meta = {
+  health: 2,
+  morale: 1,
+  themeColor: 'disco-accent',
+  llm: DEFAULT_LLM_SETTINGS,
+  recentSkills: [],
+};
 
 const DB_NAME = 'thought-cabinet';
 const DB_VERSION = 1;
@@ -87,14 +97,24 @@ export async function loadSnapshot(): Promise<Snapshot> {
     tx<DiaryEntry[]>('entries', 'readonly', s => s.getAll()),
     tx<AppTask[]>('tasks', 'readonly', s => s.getAll()),
     tx<AppCharacter[]>('characters', 'readonly', s => s.getAll()),
-    tx<(Meta & { id: string }) | undefined>('meta', 'readonly', s => s.get(META_KEY)),
+    tx<(Partial<Meta> & { id: string }) | undefined>('meta', 'readonly', s => s.get(META_KEY)),
   ]);
 
   return {
     entries: entries.sort((a, b) => a.timestamp - b.timestamp),
     tasks,
     characters,
-    meta: meta ? { health: meta.health, morale: meta.morale, themeColor: meta.themeColor } : DEFAULT_META,
+    meta: mergeMeta(meta),
+  };
+}
+
+/** Journals written before a field existed simply fall back to its default. */
+function mergeMeta(stored: Partial<Meta> | undefined): Meta {
+  return {
+    ...DEFAULT_META,
+    ...stored,
+    llm: { ...DEFAULT_LLM_SETTINGS, ...stored?.llm },
+    recentSkills: stored?.recentSkills ?? [],
   };
 }
 
@@ -151,7 +171,7 @@ export async function importBackup(file: File): Promise<Snapshot> {
     entries: parsed.entries,
     tasks: parsed.tasks,
     characters: parsed.characters,
-    meta: { ...DEFAULT_META, ...parsed.meta },
+    meta: mergeMeta(parsed.meta),
   };
 
   await Promise.all([

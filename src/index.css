@@ -1,0 +1,144 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Inter:wght@100..900&family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&display=swap');
+
+@theme {
+  --font-serif: "Playfair Display", serif;
+  --font-sans: "Inter", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  --color-disco-bg: #0c0d0e;
+  --color-disco-surface: #1a1b1e;
+  --color-disco-border: #373a40;
+  --color-disco-text: #c1c2c5;
+  --color-disco-accent: #ff4d00; /* Vibrant Orange */
+  --color-disco-thought: #fab005;
+  --color-disco-intellect: #3D5A80;
+  --color-disco-psyche: #7B2CBF;
+  --color-disco-physique: #9B2226;
+  --color-disco-motorics: #EE9B00;
+  --color-disco-health: #9B2226;
+  --color-disco-morale: #7B2CBF;
+}
+
+@layer base {
+  body {
+    @apply bg-disco-bg text-disco-text font-sans antialiased overflow-hidden;
+    background-image: 
+      linear-gradient(rgba(0,0,0,0.7), rgba(0,0,0,0.7)),
+      url('https://picsum.photos/seed/disco-city/1920/1080?blur=10');
+    background-size: cover;
+    background-position: center;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    @apply font-serif uppercase tracking-tighter;
+  }
+}
+
+/* Disco Elysium Frame with Crosshairs */
+.disco-frame {
+  @apply relative border border-disco-border/30 bg-black/40 backdrop-blur-sm;
+}
+
+.disco-frame::before, .disco-frame::after,
+.disco-frame-inner::before, .disco-frame-inner::after {
+  content: '+';
+  @apply absolute text-disco-border/50 font-mono text-xl leading-none pointer-events-none;
+}
+
+.disco-frame::before { top: -10px; left: -10px; }
+.disco-frame::after { top: -10px; right: -10px; }
+.disco-frame-inner::before { bottom: -10px; left: -10px; }
+.disco-frame-inner::after { bottom: -10px; right: -10px; }
+
+/* Custom Scrollbar */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 4px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  @apply bg-transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  @apply bg-disco-border/50 rounded-full;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  @apply bg-disco-accent/50;
+}
+
+/* Painterly Header Block */
+.disco-header-block {
+  @apply bg-white text-black px-8 py-2 font-serif font-black text-3xl uppercase transform -skew-x-12 shadow-[8px_8px_0px_rgba(255,77,0,0.5)] flex items-center justify-center;
+  clip-path: polygon(2% 0%, 100% 0%, 98% 100%, 0% 100%);
+}
+
+/* Dialogue Text */
+.dialogue-stream {
+  @apply font-serif text-lg leading-relaxed;
+}
+
+.dialogue-name {
+  @apply font-sans font-black uppercase tracking-widest text-sm mb-1;
+}
+
+.skill-check {
+  @apply font-sans font-bold uppercase text-sm px-2 py-0.5 inline-block mr-2;
+}
+
+/* Stats Bars */
+.stat-bar-bg {
+  @apply h-1.5 bg-disco-border/30 w-full relative overflow-hidden;
+}
+
+.stat-bar-fill {
+  @apply h-full transition-all duration-1000 ease-out;
+}
+
+/* Painterly Button */
+.painterly-btn {
+  @apply relative px-6 py-2 font-serif font-bold uppercase tracking-widest text-white transition-all overflow-hidden;
+  background: linear-gradient(90deg, #ff4d00 0%, #ff8c00 100%);
+  clip-path: polygon(5% 0%, 100% 0%, 95% 100%, 0% 100%);
+}
+
+.painterly-btn:hover {
+  @apply brightness-110 -translate-y-0.5;
+  box-shadow: 0 0 20px rgba(255, 77, 0, 0.4);
+}
+
+.painterly-btn:active {
+  @apply translate-y-0 brightness-90;
+}
+
+/* Diamond Thought */
+.thought-diamond {
+  @apply w-24 h-24 border-2 border-disco-border bg-disco-surface rotate-45 flex items-center justify-center transition-all hover:border-disco-accent hover:scale-110 cursor-pointer overflow-hidden;
+}
+
+.thought-diamond-inner {
+  @apply -rotate-45 flex flex-col items-center text-center p-2;
+}
+
+.disco-tab {
+  @apply px-6 py-3 text-xs font-mono uppercase tracking-[0.2em] border-b-2 border-transparent transition-all opacity-60 hover:opacity-100;
+}
+
+.disco-tab.active {
+  @apply border-disco-accent text-disco-accent opacity-100 bg-disco-accent/5;
+}
+
+.mobile-nav-item {
+  @apply flex flex-col items-center justify-center gap-1 text-[10px] font-mono uppercase tracking-tighter text-disco-text/60 transition-colors;
+}
+
+.bg-disco-intellect { background-color: var(--color-disco-intellect); }
+.bg-disco-psyche { background-color: var(--color-disco-psyche); }
+.bg-disco-physique { background-color: var(--color-disco-physique); }
+.bg-disco-motorics { background-color: var(--color-disco-motorics); }
+
+.text-disco-intellect { color: var(--color-disco-intellect); }
+.text-disco-psyche { color: var(--color-disco-psyche); }
+.text-disco-physique { color: var(--color-disco-physique); }
+.text-disco-motorics { color: var(--color-disco-motorics); }

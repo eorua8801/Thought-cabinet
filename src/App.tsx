@@ -32,6 +32,8 @@ import {
   Download,
   Upload
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { SKILLS, SKILL_GROUPS, SkillGroup, SkillId } from './lib/skills';
 import { analyzeDiaryEntry, generateTaskCommentary } from './lib/gemini';
 import {
   AppCharacter,
@@ -48,39 +50,45 @@ import {
   saveTasks,
 } from './lib/db';
 
-const SKILLS = [
-  // Intellect
-  { name: '논리 (Logic)', icon: Zap, color: 'text-disco-intellect', bg: 'bg-disco-intellect/20', group: 'intellect' },
-  { name: '백과사전 (Encyclopedia)', icon: Book, color: 'text-disco-intellect', bg: 'bg-disco-intellect/20', group: 'intellect' },
-  { name: '수사학 (Rhetoric)', icon: MessageSquare, color: 'text-disco-intellect', bg: 'bg-disco-intellect/20', group: 'intellect' },
-  { name: '연기 (Drama)', icon: User, color: 'text-disco-intellect', bg: 'bg-disco-intellect/20', group: 'intellect' },
-  { name: '개념화 (Conceptualization)', icon: Lightbulb, color: 'text-disco-intellect', bg: 'bg-disco-intellect/20', group: 'intellect' },
-  { name: '시각적 분석 (Visual Calculus)', icon: Sparkles, color: 'text-disco-intellect', bg: 'bg-disco-intellect/20', group: 'intellect' },
-  
-  // Psyche
-  { name: '의지 (Volition)', icon: Sparkles, color: 'text-disco-psyche', bg: 'bg-disco-psyche/20', group: 'psyche' },
-  { name: '공감 (Empathy)', icon: Heart, color: 'text-disco-psyche', bg: 'bg-disco-psyche/20', group: 'psyche' },
-  { name: '내륙 제국 (Inland Empire)', icon: Ghost, color: 'text-disco-psyche', bg: 'bg-disco-psyche/20', group: 'psyche' },
-  { name: '권위 (Authority)', icon: User, color: 'text-disco-psyche', bg: 'bg-disco-psyche/20', group: 'psyche' },
-  { name: '암시 (Suggestion)', icon: MessageSquare, color: 'text-disco-psyche', bg: 'bg-disco-psyche/20', group: 'psyche' },
-  { name: '기수단 (Esprit de Corps)', icon: Users, color: 'text-disco-psyche', bg: 'bg-disco-psyche/20', group: 'psyche' },
-  
-  // Physique
-  { name: '지구력 (Endurance)', icon: Heart, color: 'text-disco-physique', bg: 'bg-disco-physique/20', group: 'physique' },
-  { name: '강권 (Physical Instrument)', icon: Zap, color: 'text-disco-physique', bg: 'bg-disco-physique/20', group: 'physique' },
-  { name: '고통 한계치 (Pain Threshold)', icon: AlertCircle, color: 'text-disco-physique', bg: 'bg-disco-physique/20', group: 'physique' },
-  { name: '전기화학 (Electrochemistry)', icon: Sparkles, color: 'text-disco-physique', bg: 'bg-disco-physique/20', group: 'physique' },
-  { name: '박명 (Half Light)', icon: Ghost, color: 'text-disco-physique', bg: 'bg-disco-physique/20', group: 'physique' },
-  { name: '전율 (Shivers)', icon: Clock, color: 'text-disco-physique', bg: 'bg-disco-physique/20', group: 'physique' },
-  
-  // Motorics
-  { name: '손/눈 협응 (Hand/Eye Coordination)', icon: Sparkles, color: 'text-disco-motorics', bg: 'bg-disco-motorics/20', group: 'motorics' },
-  { name: '반사 속도 (Reaction Speed)', icon: Zap, color: 'text-disco-motorics', bg: 'bg-disco-motorics/20', group: 'motorics' },
-  { name: '지각 (Perception)', icon: Lightbulb, color: 'text-disco-motorics', bg: 'bg-disco-motorics/20', group: 'motorics' },
-  { name: '유연한 수사 (Savoir Faire)', icon: User, color: 'text-disco-motorics', bg: 'bg-disco-motorics/20', group: 'motorics' },
-  { name: '인터페이싱 (Interfacing)', icon: Settings, color: 'text-disco-motorics', bg: 'bg-disco-motorics/20', group: 'motorics' },
-  { name: '평정심 (Composure)', icon: CheckCircle2, color: 'text-disco-motorics', bg: 'bg-disco-motorics/20', group: 'motorics' },
-];
+// Keyed by skill id so a voice added to skills.ts fails to compile until it
+// has an icon here, rather than silently rendering without one.
+const SKILL_ICONS: Record<SkillId, LucideIcon> = {
+  logic: Zap,
+  encyclopedia: Book,
+  rhetoric: MessageSquare,
+  drama: User,
+  conceptualization: Lightbulb,
+  'visual-calculus': Sparkles,
+
+  volition: Sparkles,
+  empathy: Heart,
+  'inland-empire': Ghost,
+  authority: User,
+  suggestion: MessageSquare,
+  'esprit-de-corps': Users,
+
+  endurance: Heart,
+  'physical-instrument': Zap,
+  'pain-threshold': AlertCircle,
+  electrochemistry: Sparkles,
+  'half-light': Ghost,
+  shivers: Clock,
+
+  'hand-eye-coordination': Sparkles,
+  'reaction-speed': Zap,
+  perception: Lightbulb,
+  'savoir-faire': User,
+  interfacing: Settings,
+  composure: CheckCircle2,
+};
+
+// Attributes are still fixed values; they become real when skill levelling lands.
+const PLACEHOLDER_ATTRIBUTES: Record<SkillGroup, number> = {
+  intellect: 3,
+  psyche: 2,
+  physique: 3,
+  motorics: 5,
+};
 
 type Tab = 'dialogue' | 'journal' | 'tasks' | 'characters';
 
@@ -375,15 +383,10 @@ export default function App() {
 
           <div className="flex-1 overflow-y-auto pr-2 space-y-6 custom-scrollbar">
             <div className="grid grid-cols-4 gap-2">
-              {[
-                { label: 'INT', val: 3, color: 'text-disco-intellect' },
-                { label: 'PSY', val: 2, color: 'text-disco-psyche' },
-                { label: 'FYS', val: 3, color: 'text-disco-physique' },
-                { label: 'MOT', val: 5, color: 'text-disco-motorics' }
-              ].map((attr, i) => (
-                <div key={i} className="bg-disco-surface/50 border border-disco-border/30 p-2 text-center">
-                  <div className={`text-[8px] font-mono uppercase ${attr.color}`}>{attr.label}</div>
-                  <div className="text-xl font-serif font-black text-white">{attr.val}</div>
+              {SKILL_GROUPS.map((group) => (
+                <div key={group.id} className="bg-disco-surface/50 border border-disco-border/30 p-2 text-center">
+                  <div className={`text-[8px] font-mono uppercase text-disco-${group.id}`}>{group.abbr}</div>
+                  <div className="text-xl font-serif font-black text-white">{PLACEHOLDER_ATTRIBUTES[group.id]}</div>
                 </div>
               ))}
             </div>
@@ -391,15 +394,18 @@ export default function App() {
             <div className="space-y-3">
               <h3 className="text-[10px] font-mono uppercase tracking-[0.3em] text-disco-text/30">Active Skills</h3>
               <div className="space-y-1">
-                {SKILLS.map((skill) => (
-                  <div key={skill.name} className="flex items-center justify-between py-1 border-b border-disco-border/5 hover:bg-white/5 px-2 transition-colors cursor-help group">
-                    <div className="flex items-center gap-2">
-                      <skill.icon size={10} className={`${skill.color} opacity-40 group-hover:opacity-100 transition-opacity`} />
-                      <span className={`text-[9px] font-bold uppercase tracking-wider ${skill.color} opacity-60 group-hover:opacity-100 transition-opacity`}>{skill.name.split(' ')[0]}</span>
+                {SKILLS.map((skill) => {
+                  const Icon = SKILL_ICONS[skill.id];
+                  return (
+                    <div key={skill.id} title={`${skill.tone}. ${skill.trigger}.`} className="flex items-center justify-between py-1 border-b border-disco-border/5 hover:bg-white/5 px-2 transition-colors cursor-help group">
+                      <div className="flex items-center gap-2">
+                        <Icon size={10} className={`text-disco-${skill.group} opacity-40 group-hover:opacity-100 transition-opacity`} />
+                        <span className={`text-[9px] font-bold uppercase tracking-wider text-disco-${skill.group} opacity-60 group-hover:opacity-100 transition-opacity`}>{skill.name}</span>
+                      </div>
+                      <span className="text-[9px] font-mono text-disco-text/20">6</span>
                     </div>
-                    <span className="text-[9px] font-mono text-disco-text/20">6</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>

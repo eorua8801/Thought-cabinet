@@ -27,30 +27,26 @@ import {
   Circle,
   Clock,
   AlertCircle,
-  Edit2,
   Save,
-  Trash2
+  Trash2,
+  Download,
+  Upload
 } from 'lucide-react';
-import { analyzeDiaryEntry, Reflection, Task, Character, SubTask, generateTaskCommentary } from './lib/gemini';
-
-interface DiaryEntry {
-  id: string;
-  timestamp: number;
-  content: string;
-  reflections: Reflection[];
-}
-
-interface TaskLog {
-  timestamp: number;
-  message: string;
-  type: 'success' | 'failure' | 'update';
-}
-
-interface AppTask extends Task {
-  id: string;
-  status: 'active' | 'success' | 'failure' | 'deferred';
-  logs: TaskLog[];
-}
+import { analyzeDiaryEntry, generateTaskCommentary } from './lib/gemini';
+import {
+  AppCharacter,
+  AppTask,
+  DEFAULT_META,
+  DiaryEntry,
+  exportBackup,
+  importBackup,
+  loadSnapshot,
+  newId,
+  saveCharacters,
+  saveEntry,
+  saveMeta,
+  saveTasks,
+} from './lib/db';
 
 const SKILLS = [
   // Intellect
@@ -91,18 +87,48 @@ type Tab = 'dialogue' | 'journal' | 'tasks' | 'characters';
 export default function App() {
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [tasks, setTasks] = useState<AppTask[]>([]);
-  const [characters, setCharacters] = useState<Character[]>([]);
+  const [characters, setCharacters] = useState<AppCharacter[]>([]);
   const [input, setInput] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
-  const [health, setHealth] = useState(2);
-  const [morale, setMorale] = useState(1);
+  const [health, setHealth] = useState(DEFAULT_META.health);
+  const [morale, setMorale] = useState(DEFAULT_META.morale);
   const [activeTab, setActiveTab] = useState<Tab>('dialogue');
   const [selectedTaskIndex, setSelectedTaskIndex] = useState<number | null>(null);
-  const [selectedCharacter, setSelectedCharacter] = useState<{ index: number, char: Character } | null>(null);
-  const [notification, setNotification] = useState<string | null>(null);
-  const [themeColor, setThemeColor] = useState('disco-accent');
+  const [selectedCharacter, setSelectedCharacter] = useState<{ index: number, char: AppCharacter } | null>(null);
+  const [notification, setNotification] = useState<{ label: string; text: string } | null>(null);
+  const [themeColor, setThemeColor] = useState(DEFAULT_META.themeColor);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    loadSnapshot()
+      .then(snapshot => {
+        setEntries(snapshot.entries);
+        setTasks(snapshot.tasks);
+        setCharacters(snapshot.characters);
+        setHealth(snapshot.meta.health);
+        setMorale(snapshot.meta.morale);
+        setThemeColor(snapshot.meta.themeColor);
+      })
+      .catch(() => setStorageError('기록을 불러오지 못했습니다. 이번 세션의 내용은 저장되지 않습니다.'))
+      .finally(() => setIsLoaded(true));
+  }, []);
+
+  useEffect(() => {
+    if (isLoaded) saveTasks(tasks);
+  }, [tasks, isLoaded]);
+
+  useEffect(() => {
+    if (isLoaded) saveCharacters(characters);
+  }, [characters, isLoaded]);
+
+  useEffect(() => {
+    if (isLoaded) saveMeta({ health, morale, themeColor });
+  }, [health, morale, themeColor, isLoaded]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -110,28 +136,54 @@ export default function App() {
     }
   }, [entries, activeTab]);
 
+  const handleExport = async () => {
+    const blob = await exportBackup();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `thought-cabinet-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImport = async (file: File) => {
+    if (!confirm('가져오기를 하면 지금 기기에 있는 기록이 모두 대체됩니다. 계속할까요?')) return;
+    try {
+      const snapshot = await importBackup(file);
+      setEntries(snapshot.entries);
+      setTasks(snapshot.tasks);
+      setCharacters(snapshot.characters);
+      setHealth(snapshot.meta.health);
+      setMorale(snapshot.meta.morale);
+      setThemeColor(snapshot.meta.themeColor);
+      setSelectedTaskIndex(null);
+      setIsSettingsOpen(false);
+      setNotification({ label: 'Archive Restored', text: '기록을 복원했습니다' });
+      setTimeout(() => setNotification(null), 3000);
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : '가져오기에 실패했습니다.');
+    }
+  };
+
   const handleTaskStatusChange = async (index: number, status: 'success' | 'failure' | 'deferred') => {
     const task = tasks[index];
     if (task.status === status) return;
 
-    const newTasks = [...tasks];
-    newTasks[index].status = status;
     const message = status === 'success' ? '임무 성공!' : status === 'failure' ? '임무 실패...' : '임무 유예.';
-    newTasks[index].logs.push({ timestamp: Date.now(), message, type: status === 'deferred' ? 'update' : status });
-    setTasks(newTasks);
+    const log = { timestamp: Date.now(), message, type: status === 'deferred' ? 'update' as const : status };
+    setTasks(prev => prev.map((t, i) => i === index ? { ...t, status, logs: [...t.logs, log] } : t));
 
-    // Generate AI Commentary
     const commentary = await generateTaskCommentary(task.title, status);
-    
-    // Add commentary as a special entry in Journal
+
     const commentaryEntry: DiaryEntry = {
-      id: Math.random().toString(36).substring(7),
+      id: newId(),
       timestamp: Date.now(),
       content: `[임무 업데이트: ${task.title}]`,
       reflections: [commentary],
     };
     setEntries(prev => [...prev, commentaryEntry]);
-    setNotification(`${task.title}: ${message}`);
+    saveEntry(commentaryEntry);
+    setNotification({ label: 'Task Updated', text: `${task.title} — ${message}` });
     setTimeout(() => setNotification(null), 3000);
   };
 
@@ -140,21 +192,22 @@ export default function App() {
     if (!input.trim() || isGenerating) return;
 
     const newEntry: DiaryEntry = {
-      id: Math.random().toString(36).substring(7),
+      id: newId(),
       timestamp: Date.now(),
       content: input,
       reflections: [],
     };
 
     setEntries(prev => [...prev, newEntry]);
+    saveEntry(newEntry);
     setInput('');
     setIsGenerating(true);
 
     const analysis = await analyzeDiaryEntry(input);
-    
-    setEntries(prev => prev.map(entry => 
-      entry.id === newEntry.id ? { ...entry, reflections: analysis.reflections } : entry
-    ));
+
+    const analyzedEntry = { ...newEntry, reflections: analysis.reflections };
+    setEntries(prev => prev.map(entry => entry.id === newEntry.id ? analyzedEntry : entry));
+    saveEntry(analyzedEntry);
 
     // Update tasks and characters (avoid duplicates)
     if (analysis.tasks.length > 0) {
@@ -162,30 +215,29 @@ export default function App() {
         .filter(nt => !tasks.some(pt => pt.title === nt.title))
         .map(nt => ({
           ...nt,
-          id: Math.random().toString(36).substring(7),
+          id: newId(),
           status: 'active' as const,
           logs: [{ timestamp: Date.now(), message: '임무가 일지에 기록되었습니다.', type: 'update' as const }]
         }));
-      
+
       if (newTasks.length > 0) {
         setTasks(prev => [...prev, ...newTasks]);
-        setNotification(`TASK GAINED: ${newTasks[0].title}`);
+        setNotification({ label: 'New Task Gained', text: newTasks[0].title });
         setTimeout(() => setNotification(null), 5000);
       }
     }
 
     if (analysis.characters.length > 0) {
       setCharacters(prev => {
-        const updatedChars = [...prev];
+        let updatedChars = [...prev];
         analysis.characters.forEach(nc => {
           const index = updatedChars.findIndex(pc => pc.name === nc.name);
-          if (index !== -1) {
-            // Append new info to existing description if it's different
-            if (!updatedChars[index].description.includes(nc.description)) {
-              updatedChars[index].description += `\n\n[추가 기록]: ${nc.description}`;
-            }
-          } else {
-            updatedChars.push(nc);
+          if (index === -1) {
+            updatedChars.push({ ...nc, id: newId() });
+          } else if (!updatedChars[index].description.includes(nc.description)) {
+            updatedChars = updatedChars.map((pc, i) =>
+              i === index ? { ...pc, description: `${pc.description}\n\n[추가 기록]: ${nc.description}` } : pc
+            );
           }
         });
         return updatedChars;
@@ -254,7 +306,7 @@ export default function App() {
             <History size={14} className="text-disco-accent" />
             <span className="text-[10px] font-mono uppercase tracking-tighter">Day 12: 숙취</span>
           </div>
-          <button className="p-2 text-disco-text hover:text-white transition-colors">
+          <button onClick={() => setIsSettingsOpen(true)} className="p-2 text-disco-text hover:text-white transition-colors">
             <Settings size={20} />
           </button>
         </div>
@@ -567,12 +619,13 @@ export default function App() {
                                   <div 
                                     key={si} 
                                     className="flex items-center gap-3 group cursor-pointer"
-                                    onClick={() => {
-                                      const newTasks = [...tasks];
-                                      const currentStatus = newTasks[selectedTaskIndex].subTasks[si].status;
-                                      newTasks[selectedTaskIndex].subTasks[si].status = currentStatus === 'success' ? 'active' : 'success';
-                                      setTasks(newTasks);
-                                    }}
+                                    onClick={() => setTasks(prev => prev.map((t, ti) => ti !== selectedTaskIndex ? t : {
+                                      ...t,
+                                      subTasks: t.subTasks.map((sub, subIndex) => subIndex !== si ? sub : {
+                                        ...sub,
+                                        status: sub.status === 'success' ? 'active' : 'success',
+                                      }),
+                                    }))}
                                   >
                                     {st.status === 'success' ? <CheckCircle2 size={16} className="text-disco-accent" /> : <Circle size={16} className="text-disco-text/20 group-hover:text-disco-accent/50" />}
                                     <span className={`font-serif text-lg ${st.status === 'success' ? 'text-disco-text/40 line-through' : 'text-white'}`}>{st.title}</span>
@@ -622,7 +675,7 @@ export default function App() {
                       </div>
                     ) : (
                       characters.map((char, i) => (
-                        <div key={i} className="group relative" onClick={() => setSelectedCharacter({ index: i, char: { ...char } })}>
+                        <div key={char.id} className="group relative" onClick={() => setSelectedCharacter({ index: i, char: { ...char } })}>
                           <div className="thought-diamond">
                             <div className="thought-diamond-inner">
                               <User size={32} className="text-disco-text/40 group-hover:text-disco-accent transition-colors" />
@@ -807,6 +860,88 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {/* Settings / Backup Modal */}
+      <AnimatePresence>
+        {isSettingsOpen && (
+          <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsSettingsOpen(false)}
+              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+            />
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="relative w-full max-w-md bg-disco-surface border border-disco-border p-8 space-y-8 shadow-2xl"
+            >
+              <div className="flex justify-between items-start">
+                <div className="disco-header-block">Archive</div>
+                <button onClick={() => setIsSettingsOpen(false)} className="text-disco-text/40 hover:text-white">
+                  <X size={24} />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <p className="font-serif text-lg text-white/80 leading-relaxed">
+                  수첩은 이 기기 안에만 남습니다. 세상은 당신의 기록에 관심이 없습니다.
+                </p>
+                <p className="text-[11px] font-mono text-disco-text/40 uppercase tracking-widest">
+                  일지 {entries.length} · 임무 {tasks.length} · 인물 {characters.length}
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-3">
+                <button onClick={handleExport} className="painterly-btn flex items-center justify-center gap-2">
+                  <Download size={14} />
+                  기록 내보내기
+                </button>
+                <button
+                  onClick={() => importInputRef.current?.click()}
+                  className="flex items-center justify-center gap-2 px-6 py-2 border border-disco-border text-[10px] font-mono uppercase tracking-widest text-disco-text hover:border-disco-accent hover:text-disco-accent transition-colors"
+                >
+                  <Upload size={14} />
+                  기록 가져오기
+                </button>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept="application/json"
+                  className="hidden"
+                  onChange={e => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) handleImport(file);
+                  }}
+                />
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Storage Error Banner */}
+      <AnimatePresence>
+        {storageError && (
+          <motion.div
+            initial={{ y: -40, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: -40, opacity: 0 }}
+            className="fixed top-24 left-1/2 -translate-x-1/2 z-[300] w-full max-w-md px-4"
+          >
+            <div className="bg-black/95 border border-red-500/60 px-6 py-4 flex items-center gap-4">
+              <AlertCircle size={18} className="text-red-500 shrink-0" />
+              <p className="flex-1 text-[12px] font-serif text-white/80">{storageError}</p>
+              <button onClick={() => setStorageError(null)} className="text-disco-text/40 hover:text-white">
+                <X size={16} />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Notification Overlay */}
       <AnimatePresence>
         {notification && (
@@ -822,8 +957,8 @@ export default function App() {
                   <Book size={20} className="text-black" />
                 </div>
                 <div className="text-left">
-                  <div className="text-[10px] font-mono text-disco-accent uppercase tracking-[0.3em]">New Task Gained</div>
-                  <div className="text-lg font-serif font-black text-white uppercase">{notification.replace('TASK GAINED: ', '')}</div>
+                  <div className="text-[10px] font-mono text-disco-accent uppercase tracking-[0.3em]">{notification.label}</div>
+                  <div className="text-lg font-serif font-black text-white uppercase">{notification.text}</div>
                 </div>
               </div>
             </div>

@@ -1,5 +1,7 @@
 import { Reflection, Task, Character } from './types';
 import { DEFAULT_LLM_SETTINGS, LlmSettings } from './llm';
+import { SkillXp } from './progression';
+import { Thought } from './thoughts';
 
 export interface DiaryEntry {
   id: string;
@@ -31,6 +33,10 @@ export interface Meta {
   llm: LlmSettings;
   /** Skill ids most recently heard from, newest first — used to rotate voices. */
   recentSkills: string[];
+  /** Experience per skill id. Levels and attributes are derived from this. */
+  skillXp: SkillXp;
+  /** The cabinet: thoughts being carried, and those already settled. */
+  thoughts: Thought[];
 }
 
 export interface Snapshot {
@@ -46,6 +52,8 @@ export const DEFAULT_META: Meta = {
   themeColor: 'disco-accent',
   llm: DEFAULT_LLM_SETTINGS,
   recentSkills: [],
+  skillXp: {},
+  thoughts: [],
 };
 
 const DB_NAME = 'thought-cabinet';
@@ -115,6 +123,8 @@ function mergeMeta(stored: Partial<Meta> | undefined): Meta {
     ...stored,
     llm: { ...DEFAULT_LLM_SETTINGS, ...stored?.llm },
     recentSkills: stored?.recentSkills ?? [],
+    skillXp: stored?.skillXp ?? {},
+    thoughts: stored?.thoughts ?? [],
   };
 }
 

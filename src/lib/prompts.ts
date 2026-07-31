@@ -62,6 +62,41 @@ export function commentaryUserPrompt(taskTitle: string, status: string): string 
 }
 
 /**
+ * Asks for a thought — a recurring preoccupation rather than a reaction to any
+ * single entry. The dominant voices are named so the proposal reflects who the
+ * journal has been turning into, not just what it last said.
+ */
+export function thoughtSystemPrompt(dominantVoices: readonly string[]): string {
+  return `당신은 게임 '디스코 엘리시움'의 '사고 캐비닛(Thought Cabinet)'입니다.
+사용자의 최근 일기들을 읽고, 그 사람이 반복해서 붙들고 있는 생각 하나를 포착하세요.
+
+- 사고는 특정 사건에 대한 반응이 아닙니다. 여러 일기에 걸쳐 되풀이되는 집착, 의문, 자기 인식이어야 합니다.
+- name: 짧고 기이한 제목. 원작처럼 번호나 별칭을 붙여도 좋습니다. 예: "15번째 무관심", "잊혀진 이름들의 목록"
+- description: 아직 정리되지 않은 상태의 생각. 불편하고 답이 없는 어조로 쓰세요.
+- conclusion: 이 생각을 오래 품고 난 뒤 도달하게 되는 결론. 위안이 아니라, 냉소적이거나 씁쓸한 깨달음이어야 합니다.
+- boosts: 이 사고가 예리하게 만드는 목소리 1~2개의 이름.
+
+${dominantVoices.length > 0 ? `이 사람에게서 특히 자주 말하는 목소리: ${dominantVoices.join(', ')}` : ''}
+
+모든 응답은 한국어로 작성하세요.`;
+}
+
+export function thoughtUserPrompt(excerpts: readonly string[]): string {
+  return `최근 일기들:\n\n${excerpts.map((text, i) => `${i + 1}. ${text}`).join('\n\n')}`;
+}
+
+export const THOUGHT_SCHEMA = {
+  type: 'object',
+  properties: {
+    name: { type: 'string' },
+    description: { type: 'string' },
+    conclusion: { type: 'string' },
+    boosts: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['name', 'description', 'conclusion', 'boosts'],
+} as const;
+
+/**
  * Plain JSON Schema, used to constrain decoding on local models. Ollama
  * enforces this during generation rather than merely asking for it, which is
  * what keeps a small model's output parseable.

@@ -1,8 +1,14 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { ConnectionStatus, LlmProvider } from '../provider';
-import { normalizeAnalysis, normalizeCommentary } from '../normalize';
-import { commentarySystemPrompt, commentaryUserPrompt, diarySystemPrompt } from '../prompts';
-import { DiaryAnalysis, EMPTY_ANALYSIS, Reflection, SILENCE } from '../types';
+import { normalizeAnalysis, normalizeCommentary, normalizeThought } from '../normalize';
+import {
+  commentarySystemPrompt,
+  commentaryUserPrompt,
+  diarySystemPrompt,
+  thoughtSystemPrompt,
+  thoughtUserPrompt,
+} from '../prompts';
+import { DiaryAnalysis, EMPTY_ANALYSIS, ProposedThought, Reflection, SILENCE } from '../types';
 import { SKILL_NAMES, Skill } from '../skills';
 
 const MODEL = 'gemini-3-flash-preview';
@@ -65,6 +71,17 @@ const DIARY_SCHEMA = {
   required: ['reflections', 'tasks', 'characters'],
 };
 
+const GEMINI_THOUGHT_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    name: { type: Type.STRING },
+    description: { type: Type.STRING },
+    conclusion: { type: Type.STRING },
+    boosts: { type: Type.ARRAY, items: { type: Type.STRING, description: `One of: ${SKILL_NAMES.join(', ')}` } },
+  },
+  required: ['name', 'description', 'conclusion', 'boosts'],
+};
+
 export function createGeminiProvider(): LlmProvider {
   return {
     async analyzeDiary(entry: string, candidates: readonly Skill[]): Promise<DiaryAnalysis> {
@@ -100,6 +117,24 @@ export function createGeminiProvider(): LlmProvider {
       } catch (error) {
         console.error('Error generating task commentary:', error);
         return SILENCE;
+      }
+    },
+
+    async proposeThought(excerpts: readonly string[], dominantVoices: readonly string[]): Promise<ProposedThought | null> {
+      try {
+        const response = await getClient().models.generateContent({
+          model: MODEL,
+          contents: thoughtUserPrompt(excerpts),
+          config: {
+            systemInstruction: thoughtSystemPrompt(dominantVoices),
+            responseMimeType: 'application/json',
+            responseSchema: GEMINI_THOUGHT_SCHEMA,
+          },
+        });
+        return response.text ? normalizeThought(JSON.parse(response.text)) : null;
+      } catch (error) {
+        console.error('Error proposing thought:', error);
+        return null;
       }
     },
 

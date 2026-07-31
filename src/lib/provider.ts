@@ -1,4 +1,4 @@
-import { DiaryAnalysis, Reflection } from './types';
+import { DiaryAnalysis, ProposedThought, Reflection } from './types';
 import { Skill } from './skills';
 
 /**
@@ -16,5 +16,7 @@ export interface ConnectionStatus {
 export interface LlmProvider {
   analyzeDiary(entry: string, candidates: readonly Skill[]): Promise<DiaryAnalysis>;
   taskCommentary(taskTitle: string, status: string, candidates: readonly Skill[]): Promise<Reflection>;
+  /** Offer a recurring preoccupation drawn from several entries, if one is there. */
+  proposeThought(excerpts: readonly string[], dominantVoices: readonly string[]): Promise<ProposedThought | null>;
   checkConnection(): Promise<ConnectionStatus>;
 }

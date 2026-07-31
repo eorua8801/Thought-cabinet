@@ -124,8 +124,21 @@ export interface CandidateOptions {
   perGroup?: number;
   /** Recently used skill ids, most recent first. */
   recent?: readonly string[];
+  /**
+   * Current level per skill id. Passed in rather than imported so this module
+   * stays free of the progression rules that are derived from it.
+   */
+  levels?: Readonly<Record<string, number>>;
   random?: () => number;
 }
+
+/**
+ * How much a level tilts the shortlist. It scales the random draw rather than
+ * adding to the score: a flat bonus large enough to matter also exceeds the
+ * range of the draw, which makes a practised voice win every single time and
+ * freezes the other five in its group out of the cabinet entirely.
+ */
+const LEVEL_WEIGHT = 0.12;
 
 /**
  * Pick a shortlist of voices to offer the model for a given entry.
@@ -137,7 +150,7 @@ export interface CandidateOptions {
  * every group is represented so one attribute cannot monopolise the page.
  */
 export function selectCandidateSkills(entry: string, options: CandidateOptions = {}): Skill[] {
-  const { perGroup = 2, recent = [], random = Math.random } = options;
+  const { perGroup = 2, recent = [], levels = {}, random = Math.random } = options;
 
   const score = (skill: Skill): number => {
     const matched = triggerKeywords(skill).filter(word => mentions(entry, word)).length;
@@ -147,7 +160,9 @@ export function selectCandidateSkills(entry: string, options: CandidateOptions =
     const recencyIndex = recent.indexOf(skill.id);
     const staleness = recencyIndex === -1 ? 0 : (recent.length - recencyIndex) / recent.length;
 
-    return matched * 10 - staleness * 5 + random();
+    const practice = (levels[skill.id] ?? 1) - 1;
+
+    return matched * 10 - staleness * 5 + random() * (1 + practice * LEVEL_WEIGHT);
   };
 
   return SKILL_GROUPS.flatMap(group =>

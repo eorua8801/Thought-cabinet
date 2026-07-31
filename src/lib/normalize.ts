@@ -1,5 +1,6 @@
 import { DiaryAnalysis, EMPTY_ANALYSIS, Reflection, SILENCE } from './types';
-import { findSkill } from './skills';
+import { SKILLS, findSkill } from './skills';
+import { ProposedThought } from './types';
 
 /**
  * Pin a raw model reflection to a real voice. The group is taken from the
@@ -41,6 +42,32 @@ export function parseJsonLoosely(text: string): unknown {
     if (start === -1 || end <= start) throw new Error('모델이 JSON을 반환하지 않았습니다.');
     return JSON.parse(trimmed.slice(start, end + 1));
   }
+}
+
+/**
+ * Turn a proposed thought into one the cabinet can hold. Boosted voices are
+ * resolved against the roster and anything unrecognised is dropped; a thought
+ * that ends up favouring nothing is discarded, since its whole payoff is the
+ * bonus it eventually grants.
+ */
+export function normalizeThought(raw: unknown): ProposedThought | null {
+  const candidate = raw as { name?: string; description?: string; conclusion?: string; boosts?: unknown } | null;
+
+  const name = candidate?.name?.trim();
+  const description = candidate?.description?.trim();
+  const conclusion = candidate?.conclusion?.trim();
+  if (!name || !description || !conclusion) return null;
+
+  const boostList = Array.isArray(candidate?.boosts) ? candidate.boosts : [];
+  const boosts = [...new Set(
+    boostList
+      .map(entry => findSkill(typeof entry === 'string' ? entry : undefined)?.id)
+      .filter((id): id is string => Boolean(id))
+  )];
+  if (boosts.length === 0) return null;
+
+  const group = SKILLS.find(s => s.id === boosts[0])!.group;
+  return { name, description, conclusion, boosts, group };
 }
 
 export function normalizeAnalysis(raw: unknown): DiaryAnalysis {

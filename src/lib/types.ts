@@ -29,6 +29,15 @@ export interface DiaryAnalysis {
   characters: Character[];
 }
 
+/** A thought the model has offered, before the cabinet gives it a clock. */
+export interface ProposedThought {
+  name: string;
+  description: string;
+  conclusion: string;
+  boosts: string[];
+  group: string;
+}
+
 export const EMPTY_ANALYSIS: DiaryAnalysis = { reflections: [], tasks: [], characters: [] };
 
 /** Shown when a voice was expected but none could be produced. */

@@ -35,6 +35,18 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { SKILLS, SKILL_GROUPS, SkillGroup, SkillId, findSkill, selectCandidateSkills } from './lib/skills';
 import { Reflection } from './lib/types';
+import { SkillXp, attributesFromLevels, dominantSkills, grantExperience, levelProgress, skillLevel } from './lib/progression';
+import {
+  DEFAULT_DURATION_MS,
+  THOUGHT_SLOTS,
+  Thought,
+  formatRemaining,
+  occupiedSlots,
+  remainingMs,
+  settleThoughts,
+  thoughtBonuses,
+  thoughtProgress,
+} from './lib/thoughts';
 import { DEFAULT_LLM_SETTINGS, LlmSettings, ConnectionStatus, createProvider } from './lib/llm';
 import {
   AppCharacter,
@@ -83,13 +95,10 @@ const SKILL_ICONS: Record<SkillId, LucideIcon> = {
   composure: CheckCircle2,
 };
 
-// Attributes are still fixed values; they become real when skill levelling lands.
-const PLACEHOLDER_ATTRIBUTES: Record<SkillGroup, number> = {
-  intellect: 3,
-  psyche: 2,
-  physique: 3,
-  motorics: 5,
-};
+const MAX_MORALE = 3;
+
+/** Entries between chances at a new thought. */
+const ENTRIES_PER_THOUGHT = 5;
 
 /** How many recently heard voices to hold back from the next shortlist. */
 const VOICE_MEMORY = 12;
@@ -115,8 +124,23 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [llm, setLlm] = useState<LlmSettings>(DEFAULT_LLM_SETTINGS);
   const [recentSkills, setRecentSkills] = useState<string[]>([]);
+  const [skillXp, setSkillXp] = useState<SkillXp>({});
+  const [thoughts, setThoughts] = useState<Thought[]>([]);
+  const [now, setNow] = useState(Date.now());
   const [connection, setConnection] = useState<ConnectionStatus | null>(null);
   const [isCheckingConnection, setIsCheckingConnection] = useState(false);
+  // A settled thought permanently sharpens the voices it belongs to, so the
+  // cabinet feeds the same levels that drive display and shortlisting.
+  const bonuses = thoughtBonuses(thoughts);
+  const levels = Object.fromEntries(
+    SKILLS.map(s => [s.id, skillLevel(skillXp, s.id) + (bonuses[s.id] ?? 0)])
+  );
+  const attributes = attributesFromLevels(levels);
+  // Every level a voice gains is a level you gained.
+  const characterLevel = 1 + SKILLS.reduce((total, skill) => total + levels[skill.id], 0) - SKILLS.length;
+  const dayNumber = entries.length === 0
+    ? 1
+    : Math.floor((Date.now() - entries[0].timestamp) / 86_400_000) + 1;
   const scrollRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -131,6 +155,8 @@ export default function App() {
         setThemeColor(snapshot.meta.themeColor);
         setLlm(snapshot.meta.llm);
         setRecentSkills(snapshot.meta.recentSkills);
+        setSkillXp(snapshot.meta.skillXp);
+        setThoughts(snapshot.meta.thoughts);
       })
       .catch(() => setErrorMessage('기록을 불러오지 못했습니다. 이번 세션의 내용은 저장되지 않습니다.'))
       .finally(() => setIsLoaded(true));
@@ -145,8 +171,8 @@ export default function App() {
   }, [characters, isLoaded]);
 
   useEffect(() => {
-    if (isLoaded) saveMeta({ health, morale, themeColor, llm, recentSkills });
-  }, [health, morale, themeColor, llm, recentSkills, isLoaded]);
+    if (isLoaded) saveMeta({ health, morale, themeColor, llm, recentSkills, skillXp, thoughts });
+  }, [health, morale, themeColor, llm, recentSkills, skillXp, thoughts, isLoaded]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -154,12 +180,42 @@ export default function App() {
     }
   }, [entries, activeTab]);
 
-  // Voices heard lately are held back when shortlisting for the next entry,
-  // so the same two or three do not answer everything.
-  const rememberVoices = (reflections: Reflection[]) => {
+  // Thoughts finish on wall-clock time, including while the app was closed, so
+  // the countdown ticks and anything already due settles on the next beat.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    const { thoughts: next, settled } = settleThoughts(thoughts, now);
+    if (settled.length === 0) return;
+
+    setThoughts(next);
+    setNotification({ label: 'Thought Internalized', text: settled[0].name });
+    setTimeout(() => setNotification(null), 5000);
+  }, [now, isLoaded, thoughts]);
+
+  // Speaking is what makes a voice grow, and growth is what makes it speak
+  // again — so every reflection both banks experience and enters the rotation
+  // that holds recently heard voices back.
+  const recordVoices = (reflections: Reflection[]) => {
     const ids = reflections.map(r => findSkill(r.skill)?.id).filter((id): id is string => Boolean(id));
     if (ids.length === 0) return;
+
     setRecentSkills(prev => [...ids, ...prev.filter(id => !ids.includes(id))].slice(0, VOICE_MEMORY));
+
+    setSkillXp(prev => {
+      const { xp, levelUps } = grantExperience(prev, ids);
+      if (levelUps.length > 0) {
+        const [first] = levelUps;
+        const name = SKILLS.find(s => s.id === first.skillId)?.name ?? first.skillId;
+        setNotification({ label: 'Skill Increased', text: `${name} — Lv.${first.level}` });
+        setTimeout(() => setNotification(null), 4000);
+      }
+      return xp;
+    });
   };
 
   const handleCheckConnection = async () => {
@@ -190,6 +246,8 @@ export default function App() {
       setThemeColor(snapshot.meta.themeColor);
       setLlm(snapshot.meta.llm);
       setRecentSkills(snapshot.meta.recentSkills);
+      setSkillXp(snapshot.meta.skillXp);
+      setThoughts(snapshot.meta.thoughts);
       setSelectedTaskIndex(null);
       setIsSettingsOpen(false);
       setNotification({ label: 'Archive Restored', text: '기록을 복원했습니다' });
@@ -207,9 +265,12 @@ export default function App() {
     const log = { timestamp: Date.now(), message, type: status === 'deferred' ? 'update' as const : status };
     setTasks(prev => prev.map((t, i) => i === index ? { ...t, status, logs: [...t.logs, log] } : t));
 
-    const candidates = selectCandidateSkills(`${task.title} ${task.description}`, { recent: recentSkills });
+    if (status === 'success') setMorale(m => Math.min(m + 1, MAX_MORALE));
+    if (status === 'failure') setMorale(m => Math.max(m - 1, 0));
+
+    const candidates = selectCandidateSkills(`${task.title} ${task.description}`, { recent: recentSkills, levels });
     const commentary = await createProvider(llm).taskCommentary(task.title, status, candidates);
-    rememberVoices([commentary]);
+    recordVoices([commentary]);
 
     const commentaryEntry: DiaryEntry = {
       id: newId(),
@@ -239,13 +300,13 @@ export default function App() {
     setInput('');
     setIsGenerating(true);
 
-    const candidates = selectCandidateSkills(input, { recent: recentSkills });
+    const candidates = selectCandidateSkills(input, { recent: recentSkills, levels });
     const analysis = await createProvider(llm).analyzeDiary(input, candidates);
 
     const analyzedEntry = { ...newEntry, reflections: analysis.reflections };
     setEntries(prev => prev.map(entry => entry.id === newEntry.id ? analyzedEntry : entry));
     saveEntry(analyzedEntry);
-    rememberVoices(analysis.reflections);
+    recordVoices(analysis.reflections);
 
     if (analysis.reflections.length === 0) {
       setErrorMessage('아무 목소리도 응답하지 않았습니다. 설정에서 모델 연결을 확인하세요.');
@@ -297,6 +358,39 @@ export default function App() {
     }
 
     setIsGenerating(false);
+    void maybeProposeThought([...entries, analyzedEntry]);
+  };
+
+  /**
+   * A thought needs several entries to be drawn from, so it is only sought
+   * every so often and only when there is somewhere to put it.
+   */
+  const maybeProposeThought = async (allEntries: DiaryEntry[]) => {
+    if (occupiedSlots(thoughts) >= THOUGHT_SLOTS) return;
+    if (allEntries.length < ENTRIES_PER_THOUGHT) return;
+    if (allEntries.length % ENTRIES_PER_THOUGHT !== 0) return;
+
+    const excerpts = allEntries.slice(-ENTRIES_PER_THOUGHT).map(e => e.content);
+    const voices = dominantSkills(skillXp, 3).map(d => d.skill.name);
+    const proposed = await createProvider(llm).proposeThought(excerpts, voices);
+    if (!proposed) return;
+
+    // A preoccupation that keeps recurring will keep being proposed. Taking it
+    // in twice would stack its bonus and spend a second slot on the same idea.
+    const known = thoughts.some(t => t.name.trim() === proposed.name.trim());
+    if (known) return;
+
+    const thought: Thought = {
+      ...proposed,
+      id: newId(),
+      group: proposed.group as SkillGroup,
+      status: 'internalizing',
+      acquiredAt: Date.now(),
+      duration: DEFAULT_DURATION_MS,
+    };
+    setThoughts(prev => [...prev, thought]);
+    setNotification({ label: 'Thought Acquired', text: thought.name });
+    setTimeout(() => setNotification(null), 5000);
   };
 
   return (
@@ -346,7 +440,7 @@ export default function App() {
         <div className="flex items-center gap-2 lg:gap-6">
           <div className="hidden sm:flex items-center gap-2 px-3 py-1 border border-disco-border bg-disco-bg">
             <History size={14} className="text-disco-accent" />
-            <span className="text-[10px] font-mono uppercase tracking-tighter">Day 12: 숙취</span>
+            <span className="text-[10px] font-mono uppercase tracking-tighter">Day {dayNumber}</span>
           </div>
           <button onClick={() => setIsSettingsOpen(true)} className="p-2 text-disco-text hover:text-white transition-colors">
             <Settings size={20} />
@@ -389,7 +483,7 @@ export default function App() {
             <div className="space-y-4">
               <div className="flex justify-between items-end">
                 <h2 className="text-2xl font-serif font-black text-white leading-none">해리 드 부아</h2>
-                <span className="text-[10px] font-mono text-disco-accent uppercase tracking-widest">Lv. 12</span>
+                <span className="text-[10px] font-mono text-disco-accent uppercase tracking-widest">Lv. {characterLevel}</span>
               </div>
               
               <div className="space-y-3">
@@ -405,10 +499,10 @@ export default function App() {
                 <div className="space-y-1">
                   <div className="flex justify-between text-[10px] font-mono uppercase tracking-widest text-disco-morale">
                     <span>Morale</span>
-                    <span>{morale} / 3</span>
+                    <span>{morale} / {MAX_MORALE}</span>
                   </div>
                   <div className="stat-bar-bg">
-                    <div className="stat-bar-fill bg-disco-morale" style={{ width: `${(morale/3)*100}%` }} />
+                    <div className="stat-bar-fill bg-disco-morale" style={{ width: `${(morale / MAX_MORALE) * 100}%` }} />
                   </div>
                 </div>
               </div>
@@ -420,7 +514,7 @@ export default function App() {
               {SKILL_GROUPS.map((group) => (
                 <div key={group.id} className="bg-disco-surface/50 border border-disco-border/30 p-2 text-center">
                   <div className={`text-[8px] font-mono uppercase text-disco-${group.id}`}>{group.abbr}</div>
-                  <div className="text-xl font-serif font-black text-white">{PLACEHOLDER_ATTRIBUTES[group.id]}</div>
+                  <div className="text-xl font-serif font-black text-white">{attributes[group.id]}</div>
                 </div>
               ))}
             </div>
@@ -430,13 +524,20 @@ export default function App() {
               <div className="space-y-1">
                 {SKILLS.map((skill) => {
                   const Icon = SKILL_ICONS[skill.id];
+                  const level = levels[skill.id];
+                  const progress = levelProgress(skillXp, skill.id);
+                  const practised = level > 1;
                   return (
-                    <div key={skill.id} title={`${skill.tone}. ${skill.trigger}.`} className="flex items-center justify-between py-1 border-b border-disco-border/5 hover:bg-white/5 px-2 transition-colors cursor-help group">
-                      <div className="flex items-center gap-2">
-                        <Icon size={10} className={`text-disco-${skill.group} opacity-40 group-hover:opacity-100 transition-opacity`} />
-                        <span className={`text-[9px] font-bold uppercase tracking-wider text-disco-${skill.group} opacity-60 group-hover:opacity-100 transition-opacity`}>{skill.name}</span>
+                    <div key={skill.id} title={`${skill.tone}. ${skill.trigger}.`} className="relative py-1 border-b border-disco-border/5 hover:bg-white/5 px-2 transition-colors cursor-help group">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Icon size={10} className={`text-disco-${skill.group} ${practised ? 'opacity-90' : 'opacity-40'} group-hover:opacity-100 transition-opacity`} />
+                          <span className={`text-[9px] font-bold uppercase tracking-wider text-disco-${skill.group} ${practised ? 'opacity-100' : 'opacity-60'} group-hover:opacity-100 transition-opacity`}>{skill.name}</span>
+                        </div>
+                        <span className={`text-[9px] font-mono ${practised ? 'text-white/70' : 'text-disco-text/20'}`}>{level}</span>
                       </div>
-                      <span className="text-[9px] font-mono text-disco-text/20">6</span>
+                      {/* A sliver of the next level, so growth is visible before it lands. */}
+                      <div className="absolute bottom-0 left-0 h-px bg-current opacity-40 transition-all duration-700" style={{ width: `${progress * 100}%`, color: `var(--color-disco-${skill.group})` }} />
                     </div>
                   );
                 })}
@@ -773,14 +874,67 @@ export default function App() {
               <Lightbulb size={14} className="text-disco-thought" />
             </div>
             <div className="space-y-3">
-              <div className="p-4 border border-disco-thought/30 bg-disco-thought/5 space-y-2 group cursor-pointer hover:bg-disco-thought/10 transition-colors">
-                <h4 className="text-xs font-bold text-disco-thought uppercase tracking-wider">15번째 무관심</h4>
-                <p className="text-[11px] text-disco-text/70 leading-relaxed italic">"세상의 무게가 담배 재처럼 가벼워지는 마음의 상태."</p>
-                <div className="h-1 w-full bg-disco-border overflow-hidden">
-                  <div className="h-full bg-disco-thought w-2/3" />
+              {thoughts.length === 0 ? (
+                <div className="p-4 border border-dashed border-disco-border/40 space-y-2">
+                  <p className="text-[11px] text-disco-text/40 leading-relaxed italic">
+                    아직 붙들고 있는 생각이 없습니다. 일기가 같은 자리를 맴돌기 시작하면 무언가 떠오를 것입니다.
+                  </p>
                 </div>
-                <p className="text-[9px] font-mono text-disco-thought/50 uppercase">내재화 중: 4시간 12분 남음</p>
-              </div>
+              ) : (
+                thoughts.map(thought => {
+                  const settled = thought.status === 'internalized';
+                  const progress = thoughtProgress(thought, now);
+                  return (
+                    <div
+                      key={thought.id}
+                      className="p-4 border space-y-2 transition-colors"
+                      style={settled ? {
+                        // Group colours are composed here rather than as class
+                        // names: Tailwind cannot generate a class it never sees.
+                        borderColor: `color-mix(in srgb, var(--color-disco-${thought.group}) 50%, transparent)`,
+                        backgroundColor: `color-mix(in srgb, var(--color-disco-${thought.group}) 10%, transparent)`,
+                      } : {
+                        borderColor: 'color-mix(in srgb, var(--color-disco-thought) 30%, transparent)',
+                        backgroundColor: 'color-mix(in srgb, var(--color-disco-thought) 5%, transparent)',
+                      }}
+                    >
+                      <h4
+                        className="text-xs font-bold uppercase tracking-wider"
+                        style={{ color: `var(--color-disco-${settled ? thought.group : 'thought'})` }}
+                      >
+                        {thought.name}
+                      </h4>
+                      <p className="text-[11px] text-disco-text/70 leading-relaxed italic">
+                        "{settled ? thought.conclusion : thought.description}"
+                      </p>
+
+                      {settled ? (
+                        <p
+                          className="text-[9px] font-mono uppercase"
+                          style={{ color: `color-mix(in srgb, var(--color-disco-${thought.group}) 70%, transparent)` }}
+                        >
+                          {thought.boosts
+                            .map(id => SKILLS.find(s => s.id === id)?.name)
+                            .filter(Boolean)
+                            .join(', ')} +1
+                        </p>
+                      ) : (
+                        <>
+                          <div className="h-1 w-full bg-disco-border overflow-hidden">
+                            <div className="h-full bg-disco-thought transition-all duration-1000" style={{ width: `${progress * 100}%` }} />
+                          </div>
+                          <p className="text-[9px] font-mono text-disco-thought/50 uppercase">
+                            내재화 중: {formatRemaining(remainingMs(thought, now))}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+              <p className="text-[9px] font-mono text-disco-text/25 uppercase tracking-widest text-right">
+                {occupiedSlots(thoughts)} / {THOUGHT_SLOTS} slots
+              </p>
             </div>
           </div>
         </aside>

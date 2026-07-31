@@ -1,7 +1,16 @@
 import { ConnectionStatus, LlmProvider } from '../provider';
-import { normalizeAnalysis, normalizeCommentary, parseJsonLoosely } from '../normalize';
-import { DIARY_SCHEMA, REFLECTION_SCHEMA, commentarySystemPrompt, commentaryUserPrompt, diarySystemPrompt } from '../prompts';
-import { DiaryAnalysis, EMPTY_ANALYSIS, Reflection, SILENCE } from '../types';
+import { normalizeAnalysis, normalizeCommentary, normalizeThought, parseJsonLoosely } from '../normalize';
+import {
+  DIARY_SCHEMA,
+  REFLECTION_SCHEMA,
+  THOUGHT_SCHEMA,
+  commentarySystemPrompt,
+  commentaryUserPrompt,
+  diarySystemPrompt,
+  thoughtSystemPrompt,
+  thoughtUserPrompt,
+} from '../prompts';
+import { DiaryAnalysis, EMPTY_ANALYSIS, ProposedThought, Reflection, SILENCE } from '../types';
 import { Skill } from '../skills';
 
 /**
@@ -94,6 +103,20 @@ export function createOllamaProvider(baseUrl: string, model: string): LlmProvide
       } catch (error) {
         console.error('Ollama task commentary failed:', describeFailure(url, error));
         return SILENCE;
+      }
+    },
+
+    async proposeThought(excerpts: readonly string[], dominantVoices: readonly string[]): Promise<ProposedThought | null> {
+      try {
+        const raw = await chat(
+          thoughtSystemPrompt(dominantVoices),
+          thoughtUserPrompt(excerpts),
+          THOUGHT_SCHEMA
+        );
+        return normalizeThought(raw);
+      } catch (error) {
+        console.error('Ollama thought proposal failed:', describeFailure(url, error));
+        return null;
       }
     },
 
